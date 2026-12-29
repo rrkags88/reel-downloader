@@ -7,9 +7,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 
 class MainActivity : Activity() {
@@ -25,10 +27,18 @@ class MainActivity : Activity() {
                 ?.let { Regex("https?://\\S+").find(it)?.value }
         }
 
+        // container transparan, WebView dibuat tak terlihat
+        val container = FrameLayout(this)
+        container.setBackgroundColor(0) // transparan
+
         webView = WebView(this)
         webView.settings.javaScriptEnabled = true
+        webView.visibility = View.INVISIBLE // jalan di belakang, tidak digambar
         webView.addJavascriptInterface(Bridge(), "AndroidBridge")
-        setContentView(webView)
+
+        container.addView(webView)
+        setContentView(container)
+        window.decorView.setBackgroundColor(0) // jendela bening
 
         if (pageUrl != null) {
             processLink(pageUrl!!)
