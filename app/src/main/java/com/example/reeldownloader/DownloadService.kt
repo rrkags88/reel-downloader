@@ -5,8 +5,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
@@ -22,7 +24,36 @@ import android.widget.Toast
 class DownloadService : Service() {
 
     private var webView: WebView? = null
+    private var downloadId = -1L
     private val main = Handler(Looper.getMainLooper())
+
+    private val selesaiReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            if (DownloadManager.ACTION_DOWNLOAD_COMPLETE != intent.action) return
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
+            if (id != downloadId) return
+
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val cursor = dm.query(DownloadManager.Query().setFilterById(id))
+            cursor?.use { c ->
+                if (c.moveToFirst()) {
+                    val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                    val alasan = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    when (status) {
+                        DownloadManager.STATUS_SUCCESSFUL -> {
+                            perbarui("Selesai diunduh")
+                            toast("✅ Video selesai! Cek folder Downloads")
+                        }
+                        else -> {
+                            perbarui("Gagal diunduh")
+                            toast("❌ Gagal diunduh (status $status, alasan $alasan)")
+                        }
+                    }
+                }
+            }
+            main.postDelayed({ stopDiri() }, 5000)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -31,6 +62,12 @@ class DownloadService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Reel Downloader", NotificationManager.IMPORTANCE_LOW)
         )
+        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            registerReceiver(selesaiReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else
+            registerReceiver(selesaiReceiver, filter)
+
         val tipe = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         startForeground(1, notif("Membuka downloader..."), tipe)
@@ -46,7 +83,6 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
-    // pilih situs downloader sesuai platform
     private fun pilihSitus(url: String): String = when {
         url.contains("tiktok.com", true) -> "https://sfrom.co.id/"
         url.contains("instagram.com", true) -> "https://savefrom.co.id/"
@@ -90,6 +126,7 @@ class DownloadService : Service() {
 
     private fun mulaiPolling(ms: Int) {
         if (ms > 45000) {
+            perbarui("Gagal: waktu habis")
             toast("Gagal: waktu habis. Coba lagi atau cek link-nya.")
             stopDiri()
             return
@@ -141,13 +178,13 @@ class DownloadService : Service() {
                     pesan.startsWith("LINK:") -> {
                         unduh(pesan.removePrefix("LINK:"))
                         toast("✅ Sebentar Mas Ririk, video sedang diunduh!")
-                        stopDiri()
                     }
                     pesan == "FORM_SUBMITTED" -> {
                         perbarui("Sedang memproses...")
                         toast("⏳ Sebentar, Mas Ririk sedang memproses...")
                     }
                     pesan == "INPUT_NOT_FOUND" -> {
+                        perbarui("Gagal: halaman berubah")
                         toast("Gagal: halaman downloader berubah")
                         stopDiri()
                     }
@@ -158,19 +195,28 @@ class DownloadService : Service() {
 
     private fun unduh(url: String) {
         val nama = if (url.contains("tiktok", true)) "tiktok-" else "reel-"
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle("Reel Downloader Ririk")
-            .setMimeType("video/mp4")
-            .setAllowedOverRoaming(true)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(
-                Environment.DIRECTORY_DOWNLOADS,
-                nama + System.currentTimeMillis() + ".mp4"
-            )
-        (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+        try {
+            val request = DownloadManager.Request(Uri.parse(url))
+                .setTitle("Reel Downloader Ririk")
+                .setAllowedOverRoaming(true)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS,
+                    nama + System.currentTimeMillis() + ".mp4"
+                )
+            downloadId = (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+            perbarui("Mengunduh video...")
+            // pengaman: kalau receiver tidak pernah kena, berhenti setelah 3 menit
+            main.postDelayed({ if (downloadId != -1L) stopDiri() }, 180000)
+        } catch (e: Exception) {
+            perbarui("Gagal memulai unduhan")
+            toast("❌ Gagal: " + (e.message ?: "alasan tidak diketahui"))
+            stopDiri()
+        }
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(selesaiReceiver) } catch (_: Exception) {}
         webView?.destroy()
         super.onDestroy()
     }
