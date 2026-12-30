@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 
 class MainActivity : Activity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -13,6 +14,7 @@ class MainActivity : Activity() {
                 ?.let { Regex("https?://\\S+").find(it)?.value }
             if (url != null) DownloadService.start(this, url)
         }
-        finish() // langsung tutup, tidak ada yang terlihat
+
+        finish() // langsung tutup, tidak ada layar yang muncul
     }
 }
