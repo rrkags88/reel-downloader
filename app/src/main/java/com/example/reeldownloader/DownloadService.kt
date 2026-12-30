@@ -33,7 +33,7 @@ class DownloadService : Service() {
         )
         val tipe = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        startForeground(1, notif("Membuka SaveFrom..."), tipe)
+        startForeground(1, notif("Membuka downloader..."), tipe)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -46,10 +46,18 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    // pilih situs downloader sesuai platform
+    private fun pilihSitus(url: String): String = when {
+        url.contains("tiktok.com", true) -> "https://sfrom.co.id/"
+        url.contains("instagram.com", true) -> "https://savefrom.co.id/"
+        else -> "https://savefrom.co.id/"
+    }
+
     private fun mulai(url: String) {
         val wv = WebView(applicationContext)
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
+        wv.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         wv.addJavascriptInterface(Bridge(), "AndroidBridge")
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, finishedUrl: String?) {
@@ -58,7 +66,7 @@ class DownloadService : Service() {
             }
         }
         webView = wv
-        wv.loadUrl("https://savefrom.co.id/")
+        wv.loadUrl(pilihSitus(url))
     }
 
     private fun kirimForm(url: String) {
@@ -71,7 +79,7 @@ class DownloadService : Service() {
                 setter.call(input, '$safeUrl');
                 input.dispatchEvent(new Event('input', {bubbles: true}));
                 var btn = [...document.querySelectorAll('button, a, input[type=submit]')]
-                    .find(el => /unduh|download|cari|go/i.test(el.textContent || el.value || ''));
+                    .find(el => /unduh|download|cari|go|simpan/i.test(el.textContent || el.value || ''));
                 if (btn) btn.click(); else input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 13, bubbles: true}));
                 AndroidBridge.report('FORM_SUBMITTED');
             })();
@@ -81,8 +89,8 @@ class DownloadService : Service() {
     }
 
     private fun mulaiPolling(ms: Int) {
-        if (ms > 40000) {
-            toast("Gagal: waktu habis")
+        if (ms > 45000) {
+            toast("Gagal: waktu habis. Coba lagi atau cek link-nya.")
             stopDiri()
             return
         }
@@ -90,8 +98,9 @@ class DownloadService : Service() {
             val js = """
                 (function() {
                     var links = [...document.querySelectorAll('a[href]')].map(a => a.href)
-                        .filter(h => /^https?:/.test(h) && !/savefrom|sfrom\.net|facebook|instagram|tiktok/i.test(h)
-                                 && /\.(mp4|webm|m3u8|php\?.*|download)/i.test(h));
+                        .filter(h => /^https?:/.test(h))
+                        .filter(h => !/savefrom|sfrom\.net|facebook\.com|instagram\.com|tiktok\.com|youtube\.com/i.test(h))
+                        .filter(h => /\.(mp4|webm|m3u8|mov)([?#]|$)/i.test(h) || /download|get_?video|\/d\/|\/v\//i.test(h));
                     if (links.length) { AndroidBridge.report('LINK:' + links[0]); return 'found'; }
                     return 'wait';
                 })();
@@ -139,7 +148,7 @@ class DownloadService : Service() {
                         toast("⏳ Sebentar, Mas Ririk sedang memproses...")
                     }
                     pesan == "INPUT_NOT_FOUND" -> {
-                        toast("Gagal: halaman savefrom berubah")
+                        toast("Gagal: halaman downloader berubah")
                         stopDiri()
                     }
                 }
@@ -148,12 +157,15 @@ class DownloadService : Service() {
     }
 
     private fun unduh(url: String) {
+        val nama = if (url.contains("tiktok", true)) "tiktok-" else "reel-"
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle("Reel Downloader Ririk")
+            .setMimeType("video/mp4")
+            .setAllowedOverRoaming(true)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(
                 Environment.DIRECTORY_DOWNLOADS,
-                "reel-" + System.currentTimeMillis() + ".mp4"
+                nama + System.currentTimeMillis() + ".mp4"
             )
         (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
     }
