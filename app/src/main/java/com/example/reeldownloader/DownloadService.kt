@@ -38,14 +38,16 @@ class DownloadService : Service() {
                 if (c.moveToFirst()) {
                     val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
                     val ukuran = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    val mb = ukuran / 1048576
+                    val kb = ukuran / 1024
                     when (status) {
                         DownloadManager.STATUS_SUCCESSFUL ->
                             if (ukuran in 1..2000000) {
-                                perbarui("File terlalu kecil (" + ukuran / 1024 + " KB)")
+                                perbarui("File terlalu kecil (${kb} KB)")
                                 toast("❌ Yang terunduh cuma halaman, bukan video. Coba link lain.")
                             } else {
                                 perbarui("Selesai diunduh")
-                                toast("✅ Selesai! Ukuran " + ukuran / 1048576 + " MB")
+                                toast("✅ Selesai! Ukuran ${mb} MB")
                             }
                         else -> {
                             val alasan = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
