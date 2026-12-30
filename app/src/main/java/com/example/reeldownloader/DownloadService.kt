@@ -207,8 +207,8 @@ class DownloadService : Service() {
             Regex("\\.webm", RegexOption.IGNORE_CASE).containsMatchIn(url) -> ".webm"
             else -> ".mp4"
         }
-        val nama = (if (url.contains("tiktok", true)) "tiktok-" else "reel-")
-                   + System.currentTimeMillis() + ekstensi
+        val prefix = if (url.contains("tiktok", true)) "tiktok-" else "reel-"
+        val nama = "${prefix}${System.currentTimeMillis()}$ekstensi"
         try {
             val request = DownloadManager.Request(Uri.parse(url))
                 .setTitle("Reel Downloader Ririk")
