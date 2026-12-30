@@ -4,7 +4,7 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- latar -->
+    <!-- lingkaran kuning -->
     <path
         android:fillColor="#FFD400"
         android:pathData="M54,10 A44,44 0 1,1 53.9,10 Z" />
