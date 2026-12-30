@@ -34,19 +34,23 @@ class DownloadService : Service() {
             if (id != downloadId) return
 
             val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val cursor = dm.query(DownloadManager.Query().setFilterById(id))
-            cursor?.use { c ->
+            dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
                 if (c.moveToFirst()) {
                     val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                    val alasan = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    val ukuran = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
                     when (status) {
-                        DownloadManager.STATUS_SUCCESSFUL -> {
-                            perbarui("Selesai diunduh")
-                            toast("✅ Video selesai! Cek folder Downloads")
-                        }
+                        DownloadManager.STATUS_SUCCESSFUL ->
+                            if (ukuran in 1..2000000) {
+                                perbarui("File terlalu kecil (" + ukuran / 1024 + " KB)")
+                                toast("❌ Yang terunduh cuma halaman, bukan video. Coba link lain.")
+                            } else {
+                                perbarui("Selesai diunduh")
+                                toast("✅ Selesai! Ukuran " + ukuran / 1048576 + " MB")
+                            }
                         else -> {
+                            val alasan = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                             perbarui("Gagal diunduh")
-                            toast("❌ Gagal diunduh (status $status, alasan $alasan)")
+                            toast("❌ Gagal (status $status, alasan $alasan)")
                         }
                     }
                 }
@@ -134,11 +138,13 @@ class DownloadService : Service() {
         main.postDelayed({
             val js = """
                 (function() {
-                    var links = [...document.querySelectorAll('a[href]')].map(a => a.href)
+                    var semua = [...document.querySelectorAll('a[href]')].map(a => a.href)
                         .filter(h => /^https?:/.test(h))
-                        .filter(h => !/savefrom|sfrom\.net|facebook\.com|instagram\.com|tiktok\.com|youtube\.com/i.test(h))
-                        .filter(h => /\.(mp4|webm|m3u8|mov)([?#]|$)/i.test(h) || /download|get_?video|\/d\/|\/v\//i.test(h));
-                    if (links.length) { AndroidBridge.report('LINK:' + links[0]); return 'found'; }
+                        .filter(h => !/savefrom|sfrom\.net|facebook\.com|instagram\.com|tiktok\.com|youtube\.com/i.test(h));
+                    var langsung = semua.filter(h => /\.(mp4|webm|mov)([?#]|$)/i.test(h));
+                    var kandidat = semua.filter(h => /download|get_?video|\/d\/|\/v\//i.test(h));
+                    var pilih = langsung[0] || kandidat[0];
+                    if (pilih) { AndroidBridge.report('LINK:' + pilih); return 'found'; }
                     return 'wait';
                 })();
             """
@@ -194,19 +200,21 @@ class DownloadService : Service() {
     }
 
     private fun unduh(url: String) {
-        val nama = if (url.contains("tiktok", true)) "tiktok-" else "reel-"
+        val ekstensi = when {
+            Regex("\\.mp4", RegexOption.IGNORE_CASE).containsMatchIn(url) -> ".mp4"
+            Regex("\\.webm", RegexOption.IGNORE_CASE).containsMatchIn(url) -> ".webm"
+            else -> ".mp4"
+        }
+        val nama = (if (url.contains("tiktok", true)) "tiktok-" else "reel-")
+                   + System.currentTimeMillis() + ekstensi
         try {
             val request = DownloadManager.Request(Uri.parse(url))
                 .setTitle("Reel Downloader Ririk")
                 .setAllowedOverRoaming(true)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(
-                    Environment.DIRECTORY_DOWNLOADS,
-                    nama + System.currentTimeMillis() + ".mp4"
-                )
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, nama)
             downloadId = (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
             perbarui("Mengunduh video...")
-            // pengaman: kalau receiver tidak pernah kena, berhenti setelah 3 menit
             main.postDelayed({ if (downloadId != -1L) stopDiri() }, 180000)
         } catch (e: Exception) {
             perbarui("Gagal memulai unduhan")
