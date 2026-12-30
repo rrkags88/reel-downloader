@@ -11,7 +11,9 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -20,6 +22,7 @@ import android.widget.Toast
 class DownloadService : Service() {
 
     private var webView: WebView? = null
+    private val main = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,7 +76,7 @@ class DownloadService : Service() {
                 AndroidBridge.report('FORM_SUBMITTED');
             })();
         """
-        webView?.postDelayed({ webView?.evaluateJavascript(js, null) }, 3000)
+        main.postDelayed({ webView?.evaluateJavascript(js, null) }, 3000)
         mulaiPolling(0)
     }
 
@@ -83,7 +86,7 @@ class DownloadService : Service() {
             stopDiri()
             return
         }
-        webView?.postDelayed({
+        main.postDelayed({
             val js = """
                 (function() {
                     var links = [...document.querySelectorAll('a[href]')].map(a => a.href)
@@ -124,7 +127,7 @@ class DownloadService : Service() {
     inner class Bridge {
         @JavascriptInterface
         fun report(pesan: String) {
-            runOnUiThread {
+            main.post {
                 when {
                     pesan.startsWith("LINK:") -> {
                         unduh(pesan.removePrefix("LINK:"))
