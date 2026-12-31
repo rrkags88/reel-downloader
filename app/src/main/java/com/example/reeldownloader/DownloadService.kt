@@ -16,6 +16,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -153,6 +154,7 @@ class DownloadService : Service() {
 
             override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                 super.onPageFinished(view, finishedUrl)
+                view?.let { laporkanHalaman(it) }
                 if (!sudahSubmit) {
                     sudahSubmit = true
                     kirimForm(urlAsal ?: return)
@@ -228,6 +230,40 @@ class DownloadService : Service() {
         getSystemService(NotificationManager::class.java).cancel(1)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun laporkanHalaman(wv: WebView) {
+        val js = """
+            JSON.stringify({
+                url: location.href,
+                judul: document.title,
+                panjangHtml: document.documentElement.innerHTML.length,
+                jumlahInput: document.querySelectorAll('input,textarea').length,
+                input: [...document.querySelectorAll('input,textarea')]
+                    .map(function(e){ return e.tagName + ':' + (e.type||'') + ':' + (e.placeholder||e.name||''); })
+                    .slice(0, 10)
+            })
+        """
+        wv.evaluateJavascript(js) { hasil ->
+            val laporan = "=== ${System.currentTimeMillis()} ===\n$hasil\n\n"
+            Log.d("ReelDL", laporan)
+            simpanDebug(laporan)
+        }
+    }
+
+    private fun simpanDebug(teks: String) {
+        try {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "reel-debug.txt")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/")
+            }
+            val uri = contentResolver.insert(
+                android.provider.MediaStore.Files.getContentUri("external"), values
+            ) ?: return
+            contentResolver.openOutputStream(uri)?.use { it.write(teks.toByteArray()) }
+        } catch (_: Exception) {}
     }
 
     inner class Bridge {
