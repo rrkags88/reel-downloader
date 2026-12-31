@@ -38,21 +38,27 @@ class DownloadService : Service() {
                 if (c.moveToFirst()) {
                     val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
                     val ukuran = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    val tipe = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE)) ?: ""
                     val mb = ukuran / 1048576
                     val kb = ukuran / 1024
-                    when (status) {
-                        DownloadManager.STATUS_SUCCESSFUL ->
-                            if (ukuran in 1..2000000) {
-                                perbarui("File terlalu kecil (${kb} KB)")
-                                toast("❌ Yang terunduh cuma halaman, bukan video. Coba link lain.")
-                            } else {
-                                perbarui("Selesai diunduh")
-                                toast("✅ Selesai! Ukuran ${mb} MB")
-                            }
-                        else -> {
+
+                    when {
+                        status != DownloadManager.STATUS_SUCCESSFUL -> {
                             val alasan = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                             perbarui("Gagal diunduh")
                             toast("❌ Gagal (status $status, alasan $alasan)")
+                        }
+                        !tipe.contains("video") -> {
+                            perbarui("Bukan video ($tipe)")
+                            toast("❌ Yang terunduh bukan video: $tipe")
+                        }
+                        ukuran < 2000000 -> {
+                            perbarui("File terlalu kecil (${kb} KB)")
+                            toast("❌ Video terlalu kecil (${kb} KB). Coba link lain.")
+                        }
+                        else -> {
+                            perbarui("Selesai diunduh")
+                            toast("✅ Selesai! ${mb} MB · $tipe")
                         }
                     }
                 }
@@ -140,8 +146,10 @@ class DownloadService : Service() {
         main.postDelayed({
             val js = """
                 (function() {
+                    var terlarang = /\.(apk|apkm|xapk|exe|zip|jar|msi|dmg)([?#]|$)/i;
                     var semua = [...document.querySelectorAll('a[href]')].map(a => a.href)
                         .filter(h => /^https?:/.test(h))
+                        .filter(h => !terlarang.test(h))
                         .filter(h => !/savefrom|sfrom\.net|facebook\.com|instagram\.com|tiktok\.com|youtube\.com/i.test(h));
                     var langsung = semua.filter(h => /\.(mp4|webm|mov)([?#]|$)/i.test(h));
                     var kandidat = semua.filter(h => /download|get_?video|\/d\/|\/v\//i.test(h));
@@ -202,9 +210,15 @@ class DownloadService : Service() {
     }
 
     private fun unduh(url: String) {
+        if (Regex("\\.(apk|zip|exe|jar)([?#]|$)", RegexOption.IGNORE_CASE).containsMatchIn(url)) {
+            perbarui("Link bukan video")
+            toast("❌ Link yang ditemukan bukan video. Coba lagi.")
+            stopDiri()
+            return
+        }
         val ekstensi = when {
-            Regex("\\.mp4", RegexOption.IGNORE_CASE).containsMatchIn(url) -> ".mp4"
             Regex("\\.webm", RegexOption.IGNORE_CASE).containsMatchIn(url) -> ".webm"
+            Regex("\\.mov", RegexOption.IGNORE_CASE).containsMatchIn(url) -> ".mov"
             else -> ".mp4"
         }
         val prefix = if (url.contains("tiktok", true)) "tiktok-" else "reel-"
