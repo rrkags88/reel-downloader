@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -25,7 +26,36 @@ class DownloadService : Service() {
 
     private var webView: WebView? = null
     private var downloadId = -1L
+    private var urlAsal: String? = null
+    private var sudahSubmit = false
+    private var sudahKetemu = false
     private val main = Handler(Looper.getMainLooper())
+
+    private val jsCariLink = """
+        (function() {
+            var terlarang = /\.(apk|apkm|xapk|exe|zip|jar|msi|dmg)([?#]|$)/i;
+            var video = /\.(mp4|webm|mov)([?#]|$)/i;
+            var host = location.hostname;
+            var hasil = [];
+            var m;
+            var daftar = document.querySelectorAll('a[href], source[src], video[src]');
+            for (var i = 0; i < daftar.length; i++) {
+                hasil.push(daftar[i].href || daftar[i].src || '');
+            }
+            var html = document.documentElement.innerHTML;
+            var re = /https?:\/\/[^"'\s\\<>]+/g;
+            while ((m = re.exec(html)) !== null) hasil.push(m[0]);
+            hasil = hasil.filter(function(h) {
+                return /^https?:/.test(h) && !terlarang.test(h) &&
+                       h.indexOf(host) === -1 && !/savefrom|sfrom\.net/i.test(h);
+            });
+            var langsung = hasil.filter(function(h) { return video.test(h); });
+            var kandidat = hasil.filter(function(h) { return /download|get_?video|\/d\/|\/v\//i.test(h); });
+            var pilih = langsung[0] || kandidat[0];
+            if (pilih) { AndroidBridge.report('LINK:' + pilih); return 'found'; }
+            return 'wait';
+        })();
+    """
 
     private val selesaiReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
@@ -91,14 +121,15 @@ class DownloadService : Service() {
             stopDiri()
             return START_NOT_STICKY
         }
+        urlAsal = url
         mulai(url)
         return START_NOT_STICKY
     }
 
     private fun pilihSitus(url: String): String = when {
-        url.contains("tiktok.com", true) -> "https://sfrom.co.id/"
-        url.contains("instagram.com", true) -> "https://savefrom.co.id/"
-        else -> "https://savefrom.co.id/"
+        url.contains("tiktok.com", true) -> "https://www.tikwm.com/"
+        url.contains("instagram.com", true) -> "https://snapinsta.app/"
+        else -> "https://en1.savefrom.net/"
     }
 
     private fun mulai(url: String) {
@@ -108,9 +139,26 @@ class DownloadService : Service() {
         wv.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         wv.addJavascriptInterface(Bridge(), "AndroidBridge")
         wv.webViewClient = object : WebViewClient() {
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?, request: WebResourceRequest?
+            ): Boolean {
+                val u = request?.url?.toString() ?: return false
+                if (Regex("\\.(mp4|webm|mov)([?#]|$)", RegexOption.IGNORE_CASE).containsMatchIn(u)) {
+                    main.post { terimaLink(u) }
+                    return true
+                }
+                return false
+            }
+
             override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                 super.onPageFinished(view, finishedUrl)
-                kirimForm(url)
+                if (!sudahSubmit) {
+                    sudahSubmit = true
+                    kirimForm(urlAsal ?: return)
+                } else if (!sudahKetemu) {
+                    mulaiPolling(0)
+                }
             }
         }
         webView = wv
@@ -127,7 +175,7 @@ class DownloadService : Service() {
                 setter.call(input, '$safeUrl');
                 input.dispatchEvent(new Event('input', {bubbles: true}));
                 var btn = [...document.querySelectorAll('button, a, input[type=submit]')]
-                    .find(el => /unduh|download|cari|go|simpan/i.test(el.textContent || el.value || ''));
+                    .find(el => /unduh|download|cari|go|simpan|next/i.test(el.textContent || el.value || ''));
                 if (btn) btn.click(); else input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 13, bubbles: true}));
                 AndroidBridge.report('FORM_SUBMITTED');
             })();
@@ -137,19 +185,115 @@ class DownloadService : Service() {
     }
 
     private fun mulaiPolling(ms: Int) {
+        if (sudahKetemu) return
         if (ms > 45000) {
             perbarui("Gagal: waktu habis")
-            toast("Gagal: waktu habis. Coba lagi atau cek link-nya.")
+            toast("Gagal: link video tidak ditemukan. Coba link lain.")
             stopDiri()
             return
         }
         main.postDelayed({
-            val js = """
-                (function() {
-                    var terlarang = /\.(apk|apkm|xapk|exe|zip|jar|msi|dmg)([?#]|$)/i;
-                    var semua = [...document.querySelectorAll('a[href]')].map(a => a.href)
-                        .filter(h => /^https?:/.test(h))
-                        .filter(h => !terlarang.test(h))
-                        .filter(h => !/savefrom|sfrom\.net|facebook\.com|instagram\.com|tiktok\.com|youtube\.com/i.test(h));
-                    var langsung = semua.filter(h => /\.(mp4|webm|mov)([?#]|$)/i.test(h));
-                    var kandidat = semua.filter(h => /download|get_?video|\/d\/|\/
+            if (sudahKetemu) return@postDelayed
+            webView?.evaluateJavascript(jsCariLink) { hasil ->
+                if (!hasil.contains("found")) mulaiPolling(ms + 2000)
+            }
+        }, 2000)
+    }
+
+    private fun terimaLink(url: String) {
+        if (sudahKetemu) return
+        sudahKetemu = true
+        unduh(url)
+        toast("✅ Sebentar Mas Ririk, video sedang diunduh!")
+    }
+
+    private fun notif(teks: String): Notification =
+        Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Reel Downloader Ririk")
+            .setContentText(teks)
+            .setOngoing(true)
+            .build()
+
+    private fun perbarui(teks: String) {
+        getSystemService(NotificationManager::class.java).notify(1, notif(teks))
+    }
+
+    private fun toast(teks: String) =
+        Toast.makeText(this, teks, Toast.LENGTH_LONG).show()
+
+    private fun stopDiri() {
+        webView?.destroy()
+        webView = null
+        getSystemService(NotificationManager::class.java).cancel(1)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    inner class Bridge {
+        @JavascriptInterface
+        fun report(pesan: String) {
+            main.post {
+                when {
+                    pesan.startsWith("LINK:") -> terimaLink(pesan.removePrefix("LINK:"))
+                    pesan == "FORM_SUBMITTED" -> {
+                        perbarui("Sedang memproses...")
+                        toast("⏳ Sebentar, Mas Ririk sedang memproses...")
+                    }
+                    pesan == "INPUT_NOT_FOUND" -> {
+                        perbarui("Gagal: halaman berubah")
+                        toast("Gagal: halaman downloader berubah")
+                        stopDiri()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unduh(url: String) {
+        if (Regex("\\.(apk|zip|exe|jar)([?#]|$)", RegexOption.IGNORE_CASE).containsMatchIn(url)) {
+            perbarui("Link bukan video")
+            toast("❌ Link yang ditemukan bukan video. Coba lagi.")
+            stopDiri()
+            return
+        }
+        val ekstensi = when {
+            Regex("\\.webm", RegexOption.IGNORE_CASE).containsMatchIn(url) -> ".webm"
+            Regex("\\.mov", RegexOption.IGNORE_CASE).containsMatchIn(url) -> ".mov"
+            else -> ".mp4"
+        }
+        val prefix = if (url.contains("tiktok", true)) "tiktok-" else "reel-"
+        val nama = "${prefix}${System.currentTimeMillis()}$ekstensi"
+        try {
+            val request = DownloadManager.Request(Uri.parse(url))
+                .setTitle("Reel Downloader Ririk")
+                .setAllowedOverRoaming(true)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, nama)
+            downloadId = (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+            perbarui("Mengunduh video...")
+            main.postDelayed({ if (downloadId != -1L) stopDiri() }, 180000)
+        } catch (e: Exception) {
+            perbarui("Gagal memulai unduhan")
+            toast("❌ Gagal: " + (e.message ?: "alasan tidak diketahui"))
+            stopDiri()
+        }
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(selesaiReceiver) } catch (_: Exception) {}
+        webView?.destroy()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val EXTRA_URL = "url"
+        private const val CHANNEL = "reel_dl"
+
+        fun start(ctx: Context, url: String) {
+            val i = Intent(ctx, DownloadService::class.java).putExtra(EXTRA_URL, url)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i)
+            else ctx.startService(i)
+        }
+    }
+}
